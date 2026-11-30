@@ -6,19 +6,14 @@ import {
   getStaffActivityCounts,
 } from "@/lib/services/reports";
 import { getSettings } from "@/lib/services/settings";
+import { presetRange } from "@/lib/report-range";
 import { ReportsView } from "./reports-view";
 
 export const dynamic = "force-dynamic";
 
-function startOfTodayIso() {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.toISOString();
-}
-
 export default async function AdminReportsPage() {
   const supabase = await createClient();
-  const range = { from: startOfTodayIso(), to: new Date().toISOString() };
+  const range = presetRange("today");
 
   const [report, topProducts, cashierPerf, waiterActivity, kitchenActivity, settings] =
     await Promise.all([

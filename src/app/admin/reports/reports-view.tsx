@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Download } from "lucide-react";
+import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import {
   getSalesReport,
@@ -10,6 +11,8 @@ import {
   getStaffActivityCounts,
   type DateRange,
 } from "@/lib/services/reports";
+import { beginLatestRequest, isLatestRequest } from "@/lib/latest-request";
+import { customRange, presetRange, type ReportPreset } from "@/lib/report-range";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
@@ -21,15 +24,6 @@ type Report = Awaited<ReturnType<typeof getSalesReport>>;
 type TopProducts = Awaited<ReturnType<typeof getTopProducts>>;
 type StaffPerf = Awaited<ReturnType<typeof getCashierPerformance>>;
 type ActivityCounts = Awaited<ReturnType<typeof getStaffActivityCounts>>;
-
-function presetRange(preset: string): DateRange {
-  const now = new Date();
-  const start = new Date();
-  if (preset === "today") start.setHours(0, 0, 0, 0);
-  else if (preset === "week") start.setDate(start.getDate() - 7);
-  else if (preset === "month") start.setDate(start.getDate() - 30);
-  return { from: start.toISOString(), to: now.toISOString() };
-}
 
 export function ReportsView({
   initialReport,
@@ -56,8 +50,11 @@ export function ReportsView({
   const [cashierPerf, setCashierPerf] = useState(initialCashierPerf);
   const [waiterActivity, setWaiterActivity] = useState(initialWaiterActivity);
   const [kitchenActivity, setKitchenActivity] = useState(initialKitchenActivity);
+  // Switching periods quickly must not let a slower, older response win.
+  const requestSequence = useRef(0);
 
   async function loadRange(range: DateRange) {
+    const token = beginLatestRequest(requestSequence);
     setLoading(true);
     try {
       const supabase = createClient();
@@ -68,24 +65,31 @@ export function ReportsView({
         getStaffActivityCounts(supabase, range, "SERVED"),
         getStaffActivityCounts(supabase, range, "READY"),
       ]);
+      if (!isLatestRequest(requestSequence, token)) return;
       setReport(r);
       setTopProducts(tp);
       setCashierPerf(cp);
       setWaiterActivity(wa);
       setKitchenActivity(ka);
+    } catch (err) {
+      if (!isLatestRequest(requestSequence, token)) return;
+      toast.error(err instanceof Error && err.message ? err.message : t("errors.generic"));
     } finally {
-      setLoading(false);
+      if (isLatestRequest(requestSequence, token)) setLoading(false);
     }
   }
 
   function handlePreset(value: string) {
     setPreset(value);
-    if (value !== "custom") loadRange(presetRange(value));
+    if (value !== "custom") loadRange(presetRange(value as ReportPreset));
   }
 
+  // Both picked days are covered in full, in the viewer's own timezone; a
+  // missing or reversed pair gives null and keeps Apply disabled.
+  const selectedCustomRange = customRange(customFrom, customTo);
+
   function applyCustom() {
-    if (!customFrom || !customTo) return;
-    loadRange({ from: new Date(customFrom).toISOString(), to: new Date(customTo).toISOString() });
+    if (selectedCustomRange) loadRange(selectedCustomRange);
   }
 
   function exportSalesCsv() {
@@ -108,9 +112,28 @@ export function ReportsView({
           </Select>
           {preset === "custom" && (
             <>
-              <Input type="date" className="w-auto" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} />
-              <Input type="date" className="w-auto" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
-              <Button size="sm" onClick={applyCustom} loading={loading}>
+              <Input
+                type="date"
+                className="w-auto"
+                aria-label={t("reports.from")}
+                value={customFrom}
+                max={customTo || undefined}
+                onChange={(e) => setCustomFrom(e.target.value)}
+              />
+              <Input
+                type="date"
+                className="w-auto"
+                aria-label={t("reports.to")}
+                value={customTo}
+                min={customFrom || undefined}
+                onChange={(e) => setCustomTo(e.target.value)}
+              />
+              <Button
+                size="sm"
+                onClick={applyCustom}
+                loading={loading}
+                disabled={!selectedCustomRange}
+              >
                 {t("common.apply")}
               </Button>
             </>
