@@ -301,6 +301,9 @@ export const so: Dictionary = {
     saveProduct: "Kaydi Alaabta",
     sku: "SKU",
     noRecipe: "Soo-saar lama dejin. Alaabtan kaydkeeda si toos ah looma jari doono.",
+    recipeQuantity: "Geli tirada {name}, ama ka saar soo-saarka",
+    recipeDuplicate: "{name} in ka badan hal mar ayay ku jirtaa soo-saarka",
+    recipeLoadFailed: "Soo-saarka lama soo dejin karin. Haddii aad hadda kaydiso, soo-saarku sidiisii ayuu ahaanayaa.",
   },
 
   inventory: {

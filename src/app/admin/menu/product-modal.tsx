@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -15,12 +15,8 @@ import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { useT } from "@/lib/i18n";
+import { parseRecipe, type RecipeLine } from "@/lib/recipe";
 import type { Category, Ingredient, Product } from "@/lib/types/domain";
-
-interface RecipeLine {
-  ingredientId: string;
-  quantity: string;
-}
 
 export function ProductModal({
   open,
@@ -48,7 +44,16 @@ export function ProductModal({
   const imageUrl = product?.image_url ?? null;
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [recipe, setRecipe] = useState<RecipeLine[]>([]);
+  // An unloaded recipe looks the same as an empty one, so it is tracked
+  // separately: saving must never overwrite a recipe we haven't seen.
+  const [recipeState, setRecipeState] = useState<"loading" | "ready" | "failed">(
+    product ? "loading" : "ready"
+  );
+  const [recipeAttempt, setRecipeAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  // Set once a new product is stored, so retrying after a failed recipe write
+  // updates that product instead of creating a second one.
+  const createdId = useRef<string | null>(null);
   const t = useT();
 
   // The existing recipe still has to be fetched — that's a genuine external
@@ -57,17 +62,31 @@ export function ProductModal({
     if (!product) return;
     let cancelled = false;
     const supabase = createClient();
-    getProductRecipe(supabase, product.id).then((rows) => {
-      if (cancelled) return;
-      setRecipe(rows.map((r) => ({ ingredientId: r.ingredient_id, quantity: String(r.quantity) })));
-    });
+    getProductRecipe(supabase, product.id)
+      .then((rows) => {
+        if (cancelled) return;
+        setRecipe(rows.map((r) => ({ ingredientId: r.ingredient_id, quantity: String(r.quantity) })));
+        setRecipeState("ready");
+      })
+      .catch(() => {
+        if (!cancelled) setRecipeState("failed");
+      });
     return () => {
       cancelled = true;
     };
-  }, [product]);
+  }, [product, recipeAttempt]);
+
+  function retryRecipe() {
+    setRecipeState("loading");
+    setRecipeAttempt((n) => n + 1);
+  }
 
   function addRecipeLine() {
-    setRecipe((prev) => [...prev, { ingredientId: ingredients[0]?.id ?? "", quantity: "" }]);
+    setRecipe((prev) => {
+      const used = new Set(prev.map((r) => r.ingredientId));
+      const next = ingredients.find((i) => !used.has(i.id)) ?? ingredients[0];
+      return [...prev, { ingredientId: next?.id ?? "", quantity: "" }];
+    });
   }
 
   function updateRecipeLine(idx: number, patch: Partial<RecipeLine>) {
@@ -81,6 +100,16 @@ export function ProductModal({
   async function submit() {
     if (!name.trim() || !price) {
       toast.error(t("validation.nameAndPriceRequired"));
+      return;
+    }
+    const parsedRecipe = parseRecipe(recipe);
+    if (!parsedRecipe.ok) {
+      const ingredient = ingredients.find((i) => i.id === parsedRecipe.ingredientId)?.name ?? "";
+      toast.error(
+        parsedRecipe.problem === "duplicateIngredient"
+          ? t("menu.recipeDuplicate", { name: ingredient })
+          : t("menu.recipeQuantity", { name: ingredient })
+      );
       return;
     }
     setSaving(true);
@@ -101,16 +130,15 @@ export function ProductModal({
         image_url: finalImageUrl,
       };
 
-      const saved = product
-        ? await updateProduct(supabase, product.id, payload)
+      const existingId = product?.id ?? createdId.current;
+      const saved = existingId
+        ? await updateProduct(supabase, existingId, payload)
         : await createProduct(supabase, payload);
+      if (!product) createdId.current = saved.id;
 
-      const validRecipe = recipe.filter((r) => r.ingredientId && Number(r.quantity) > 0);
-      await setProductRecipe(
-        supabase,
-        saved.id,
-        validRecipe.map((r) => ({ ingredient_id: r.ingredientId, quantity: Number(r.quantity) }))
-      );
+      if (recipeState === "ready") {
+        await setProductRecipe(supabase, saved.id, parsedRecipe.items);
+      }
 
       toast.success(product ? t("menu.productUpdated") : t("menu.productCreated"));
       onSaved();
@@ -201,12 +229,23 @@ export function ProductModal({
         <div>
           <div className="mb-2 flex items-center justify-between">
             <Label className="mb-0">{t("menu.recipeIngredients")}</Label>
-            <Button variant="outline" size="sm" onClick={addRecipeLine}>
+            <Button variant="outline" size="sm" onClick={addRecipeLine} disabled={recipeState !== "ready"}>
               <Plus className="h-3.5 w-3.5" /> {t("common.add")}
             </Button>
           </div>
           <div className="space-y-2">
-            {recipe.length === 0 && (
+            {recipeState === "loading" && (
+              <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
+            )}
+            {recipeState === "failed" && (
+              <div role="alert" className="flex items-center justify-between gap-2 rounded-lg bg-warning-bg p-2 text-xs text-warning">
+                <span>{t("menu.recipeLoadFailed")}</span>
+                <Button variant="outline" size="sm" onClick={retryRecipe}>
+                  {t("common.retry")}
+                </Button>
+              </div>
+            )}
+            {recipeState === "ready" && recipe.length === 0 && (
               <p className="text-xs text-muted-foreground">
                 {t("menu.noRecipe")}
               </p>
@@ -249,7 +288,7 @@ export function ProductModal({
         <Button variant="outline" onClick={onClose}>
           {t("common.cancel")}
         </Button>
-        <Button loading={saving} onClick={submit}>
+        <Button loading={saving} disabled={recipeState === "loading"} onClick={submit}>
           {t("menu.saveProduct")}
         </Button>
       </div>

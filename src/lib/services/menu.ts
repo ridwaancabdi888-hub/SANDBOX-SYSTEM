@@ -94,22 +94,31 @@ export async function getProductRecipe(supabase: Client, productId: string) {
   return data;
 }
 
+/**
+ * Replaces a product's recipe. The new lines are written before the old ones
+ * are removed: there is no transaction across these two requests, and clearing
+ * first would leave the product with no recipe if the write then failed.
+ */
 export async function setProductRecipe(
   supabase: Client,
   productId: string,
   items: { ingredient_id: string; quantity: number }[]
 ) {
-  const { error: delError } = await supabase
-    .from("product_ingredients")
-    .delete()
-    .eq("product_id", productId);
-  if (delError) throw delError;
+  if (items.length > 0) {
+    const { error } = await supabase
+      .from("product_ingredients")
+      .upsert(
+        items.map((i) => ({ product_id: productId, ...i })),
+        { onConflict: "product_id,ingredient_id" }
+      );
+    if (error) throw error;
+  }
 
-  if (items.length === 0) return;
-
-  const { error } = await supabase
-    .from("product_ingredients")
-    .insert(items.map((i) => ({ product_id: productId, ...i })));
+  let removal = supabase.from("product_ingredients").delete().eq("product_id", productId);
+  if (items.length > 0) {
+    removal = removal.not("ingredient_id", "in", `(${items.map((i) => i.ingredient_id).join(",")})`);
+  }
+  const { error } = await removal;
   if (error) throw error;
 }
 

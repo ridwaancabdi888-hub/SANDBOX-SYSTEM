@@ -295,6 +295,9 @@ export const en = {
     saveProduct: "Save Product",
     sku: "SKU",
     noRecipe: "No recipe set. Stock will not be deducted automatically for this product.",
+    recipeQuantity: "Enter a quantity for {name}, or remove it from the recipe",
+    recipeDuplicate: "{name} is in the recipe more than once",
+    recipeLoadFailed: "Could not load the recipe. If you save now, the recipe will stay as it was.",
   },
 
   inventory: {
